@@ -8,7 +8,8 @@
   <script>if (parent === window) location.replace("/" + location.hash);</script>
   <link rel="stylesheet" href="/app.css">
   <!-- The colours the outer page picked for this frame (shell.js), set before anything is drawn. -->
-  <script>document.documentElement.dataset.palette = window.frameElement?.dataset.palette ?? String(Math.floor(Math.random() * 4));</script>
+  <script>document.documentElement.dataset.palette = window.frameElement?.dataset.palette ?? String(Math.floor(Math.random() * 4));
+    if (window.frameElement?.dataset.below) document.documentElement.style.setProperty("--below", frameElement.dataset.below);</script>
 </head>
 <body class="frame">
   <div id="offline" class="offline" hidden></div>

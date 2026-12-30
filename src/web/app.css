@@ -105,8 +105,9 @@ body.shell {
 /* The jump bar: edge to edge, neighbours sharing one hairline. */
 .jump button {
   flex: 1;
-  height: 40px;
-  padding: 0;
+  /* Down to the screen's edge when the frame is: the label stays in the top 40px, the rules run on below it. */
+  height: calc(40px + var(--below, 0px));
+  padding: 0 0 var(--below, 0px);
   font-size: 16px;
 }
 .jump button + button {
@@ -139,12 +140,23 @@ body.shell {
   flex-direction: column;
   position: relative;
   background: var(--bg);
-  padding: var(--top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  /* The frame runs down under the home indicator; it's told how much of it is there (--below, shell.js) and keeps its
+     content clear, while its jump bar's rules run on to the screen's edge. */
+  --below: env(safe-area-inset-bottom);
+  padding: var(--top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+}
+/* Measures --below, for shell.js to pass into the frame. */
+.pane .below {
+  position: absolute;
+  bottom: 0;
+  width: 0;
+  height: var(--below);
+  visibility: hidden;
 }
 /* Split, each frame takes only the safe areas on its own sides of the screen. */
 @media (orientation: portrait) {
   .frames.split .pane:first-of-type {
-    padding-bottom: 0;
+    --below: 0px;
   }
   .frames.split .pane:last-of-type {
     padding-top: 0;
@@ -343,10 +355,10 @@ main {
 .foot {
   max-width: 760px;
   margin: 0 auto;
-  padding: 0 16px 32px;
+  padding: 0 16px calc(32px + var(--below, 0px));
 }
 body:not(.inactive):has(.jump) .foot {
-  padding-bottom: 72px;
+  padding-bottom: calc(72px + var(--below, 0px));
 }
 .offline {
   max-width: 760px;

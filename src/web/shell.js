@@ -46,6 +46,7 @@ function sectionOf(hash) {
 
 const wide = matchMedia("(orientation: landscape)"); // side by side, not stacked (the same test as app.css)
 wide.addEventListener("change", () => panes.length && draw());
+addEventListener("resize", () => panes.length && draw()); // the home indicator's space can change with the window
 
 let panes = []; // { el, iframe, hash, palette, back, forward, going }
 let active = 0;
@@ -102,6 +103,10 @@ function draw() {
     // Same origin, so mark the page itself; it hides what only the active frame needs (the jump bar).
     p.iframe.contentDocument?.body?.classList.toggle("inactive", split && i !== active);
     p.iframe.inert = split && i !== active; // no tabbing into it either
+    // How much of the frame is under the home indicator: none for the top one of a stacked pair.
+    const below = `${p.el.querySelector(".below").offsetHeight}px`;
+    p.iframe.dataset.below = below; // frame.html reads it before drawing anything
+    p.iframe.contentDocument?.documentElement.style.setProperty("--below", below);
     const section = sectionOf(p.hash);
     p.el.querySelectorAll("[data-nav]").forEach((b) => b.classList.toggle("on", b.dataset.nav === section));
     p.el.querySelector('[data-hist="back"]').disabled = !p.back.length;
@@ -138,7 +143,9 @@ function addPane(hash, history = {}) {
   const shield = document.createElement("div");
   shield.className = "shield";
   view.append(iframe, shield);
-  el.append(view);
+  const below = document.createElement("div");
+  below.className = "below";
+  el.append(view, below);
   const list = (xs) => (Array.isArray(xs) ? xs.filter((h) => typeof h === "string" && h.startsWith("#")) : []);
   const pane = { el, iframe, hash, palette, back: list(history.back), forward: list(history.forward), going: null };
   // A tap on the other frame anywhere but its × (on the shield over its page, its strip, its edges) switches to it.
