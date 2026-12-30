@@ -29,11 +29,23 @@ const store = {
   },
 };
 
+/** A #rrggbb colour as the grey the inactive frame's filter (grayscale(1)) turns it, for the status bar above it. */
+function grey(hex) {
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
+  if (!m) return hex;
+  const [r, g, b] = m.slice(1).map((x) => parseInt(x, 16));
+  const y = Math.round(0.2126 * r + 0.7152 * g + 0.0722 * b).toString(16).padStart(2, "0");
+  return `#${y}${y}${y}`;
+}
+
 /** Which nav button a frame's hash belongs under (the same rule as the frame's router). */
 function sectionOf(hash) {
   const first = hash.slice(1).split("?")[0].split("/").filter(Boolean)[0];
   return first === "r" || !first ? "recipes" : first;
 }
+
+const wide = matchMedia("(orientation: landscape)"); // side by side, not stacked (the same test as app.css)
+wide.addEventListener("change", () => panes.length && draw());
 
 let panes = []; // { el, iframe, hash, palette, back, forward, going }
 let active = 0;
@@ -79,13 +91,17 @@ function draw() {
   const split = panes.length > 1;
   framesEl.classList.toggle("split", split);
   framesEl.style.setProperty("--split", String(ratio));
-  // The safe areas around the frames take the first frame's colours.
-  document.documentElement.dataset.palette = String(panes[0].palette);
-  document.querySelector('meta[name="theme-color"]').content = getComputedStyle(document.documentElement).getPropertyValue("--bg");
+  // The status bar (and Safari's bar) take the colours of the frame under them: stacked, the top one, grey if it's not
+  // the one in use; side by side they span both, so the one in use.
+  const under = split && wide.matches ? panes[active] : panes[0];
+  document.documentElement.dataset.palette = String(under.palette);
+  const bg = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
+  document.querySelector('meta[name="theme-color"]').content = split && under !== panes[active] ? grey(bg) : bg;
   panes.forEach((p, i) => {
     p.el.classList.toggle("on", i === active);
     // Same origin, so mark the page itself; it hides what only the active frame needs (the jump bar).
     p.iframe.contentDocument?.body?.classList.toggle("inactive", split && i !== active);
+    p.iframe.inert = split && i !== active; // no tabbing into it either
     const section = sectionOf(p.hash);
     p.el.querySelectorAll("[data-nav]").forEach((b) => b.classList.toggle("on", b.dataset.nav === section));
     p.el.querySelector('[data-hist="back"]').disabled = !p.back.length;
@@ -117,11 +133,17 @@ function addPane(hash, history = {}) {
   iframe.title = "Recipes";
   iframe.dataset.palette = String(palette); // frame.html reads it before drawing anything
   iframe.addEventListener("load", draw);
-  el.append(iframe);
+  const view = document.createElement("div");
+  view.className = "view";
+  const shield = document.createElement("div");
+  shield.className = "shield";
+  view.append(iframe, shield);
+  el.append(view);
   const list = (xs) => (Array.isArray(xs) ? xs.filter((h) => typeof h === "string" && h.startsWith("#")) : []);
   const pane = { el, iframe, hash, palette, back: list(history.back), forward: list(history.forward), going: null };
-  el.querySelector(".strip").addEventListener("click", (e) => {
-    const b = e.target.closest("button");
+  // A tap on the other frame anywhere but its × (on the shield over its page, its strip, its edges) switches to it.
+  el.addEventListener("click", (e) => {
+    const b = e.target.closest(".strip button");
     if (b?.classList.contains("end")) panes.length > 1 ? closePane(pane) : splitPane(pane);
     else if (b?.dataset.hist) go(pane, b.dataset.hist);
     else if (b) iframe.contentWindow.location.hash = b.dataset.go;
@@ -163,7 +185,6 @@ function splitPane(pane) {
   divider.setAttribute("aria-hidden", "true");
   framesEl.append(divider);
   const MIN = 0.15;
-  const wide = matchMedia("(orientation: landscape)");
   const move = (e) => {
     const box = framesEl.getBoundingClientRect();
     const r = wide.matches ? (e.clientX - box.left) / box.width : (e.clientY - box.top) / box.height;

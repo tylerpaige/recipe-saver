@@ -82,13 +82,13 @@ body.shell {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding: calc(env(safe-area-inset-top) + 1em) env(safe-area-inset-right)
-    env(safe-area-inset-bottom) env(safe-area-inset-left);
+  /* The safe areas are padding on the frames themselves (below), so each frame's colours run to the screen's edge. */
+  --top: calc(env(safe-area-inset-top) + 1em);
 }
 /* On the home screen, iOS blurs a band below the status bar; keep the strip clear of it. */
 @media (display-mode: standalone) {
   body.shell {
-    padding-top: calc(env(safe-area-inset-top) + 16px);
+    --top: calc(env(safe-area-inset-top) + 16px);
   }
 }
 .strip button,
@@ -139,6 +139,30 @@ body.shell {
   flex-direction: column;
   position: relative;
   background: var(--bg);
+  padding: var(--top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+/* Split, each frame takes only the safe areas on its own sides of the screen. */
+@media (orientation: portrait) {
+  .frames.split .pane:first-of-type {
+    padding-bottom: 0;
+  }
+  .frames.split .pane:last-of-type {
+    padding-top: 0;
+  }
+}
+@media (orientation: landscape) {
+  .frames.split .pane:first-of-type {
+    padding-right: 0;
+  }
+  .frames.split .pane:last-of-type {
+    padding-left: 0;
+  }
+}
+.pane .view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  position: relative;
 }
 .pane iframe {
   flex: 1;
@@ -147,6 +171,17 @@ body.shell {
   border: 0;
   display: block;
   background: var(--bg);
+}
+/* Over the frame you're not using: it can't be scrolled or tapped through, and a tap anywhere on it switches to it. */
+.shield {
+  display: none;
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+}
+.frames.split .pane:not(.on) .shield {
+  display: block;
+  cursor: pointer;
 }
 .divider {
   display: none;
@@ -226,31 +261,13 @@ body.shell {
   line-height: 1;
 }
 
-.frames.split .pane:not(.on) .strip {
-  align-items: stretch;
-  padding: 0;
-  background: var(--ink);
-}
-.frames.split .pane:not(.on) .strip::after {
-  display: none;
-}
 .frames.split .pane:not(.on) .strip nav,
 .frames.split .pane:not(.on) .strip .hist {
   display: none;
 }
 /* The other frame's strip: just its ×. Kept full height so switching frames moves nothing; tap anywhere on it to switch. */
-.frames.split .pane:not(.on) .strip-space {
+.frames.split .pane:not(.on) {
   cursor: pointer;
-}
-.frames.split .pane:not(.on) .strip .end {
-  align-self: stretch;
-  width: 44px;
-  height: auto;
-  margin: 0;
-  border: 0;
-  border-radius: 0;
-  background: var(--ink);
-  color: var(--bg);
 }
 
 /* Each frame gets a border in its ink colour; the one you're not using goes grey, border and all. */
@@ -261,10 +278,10 @@ body.shell {
   border-width: 0px;
 }
 .frames.split .pane:first-of-type {
-  flex-grow: var(--split);
+  flex: 0 1 calc(var(--split) * 100%);
 }
 .frames.split .pane:last-of-type {
-  flex-grow: calc(1 - var(--split));
+  flex: 1 1 0;
 }
 @media (orientation: landscape) {
   .frames.split .pane:first-of-type {
@@ -302,7 +319,7 @@ body.shell {
 }
 @media (orientation: landscape) {
   .frames.split .divider {
-    top: 44px;
+    top: calc(var(--top) + 44px);
     bottom: 0;
     height: auto;
     width: 24px;
