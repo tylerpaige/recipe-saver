@@ -1,0 +1,20 @@
+[Unit]
+Description=Recipe Saver: drain the inbox (started by recipe-saver-run.path and recipe-saver-run.timer)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=recipe
+Group=recipe
+Environment=HOME=/home/recipe
+EnvironmentFile=/home/recipe/recipe-saver/.env
+ExecStart=/usr/local/bin/recipe-saver run
+# Background work: whisper and ffmpeg shouldn't slow the websites. base.en peaks at ~330 MB.
+Nice=10
+IOSchedulingClass=idle
+MemoryMax=700M
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/home/recipe
+PrivateTmp=true

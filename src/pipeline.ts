@@ -19,7 +19,7 @@ function emptyRecipe(reason: string): Recipe {
 const RANK = { "needs-source": 0, partial: 1, complete: 2 } as const;
 
 /** Tiers 1–3 for an Instagram post. Returns null for non-recipes. */
-async function instagramRecipe(url: string, id: string, cookiesFile: string): Promise<RenderInput | null> {
+async function instagramRecipe(url: string, id: string, cookiesFile: string | null): Promise<RenderInput | null> {
   const info = await fetchInfo(url, cookiesFile);
   await saveDebug(id, "info.json", info.raw);
   const signals: Signals = { creator: info.creator, caption: info.caption };
@@ -125,7 +125,7 @@ async function pageRecipe(url: string, id: string): Promise<RenderInput> {
  * The recipe for one URL, or null when it isn't a recipe. A post that can't be fetched at all
  * becomes a needs-source placeholder you can finish by hand. Throws SystemicError / TransientError.
  */
-export async function recipeFor(url: string, id: string, cookies: () => Promise<string>): Promise<RenderInput | null> {
+export async function recipeFor(url: string, id: string, cookies: () => Promise<string | null>): Promise<RenderInput | null> {
   try {
     return instagramId(url) ? await instagramRecipe(url, id, await cookies()) : await pageRecipe(url, id);
   } catch (e) {

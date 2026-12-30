@@ -1,0 +1,9 @@
+[Unit]
+Description=Recipe Saver: refresh today's backup tarball hourly, before typo-apps-backup copies it to R2 at :30
+
+[Timer]
+OnCalendar=*-*-* *:20:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

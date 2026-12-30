@@ -18,6 +18,7 @@ import {
   unsetConfig,
 } from "./commands.ts";
 import { preview, run } from "./run.ts";
+import { sendCookies } from "./cookies.ts";
 import { DEFAULT_PORT, serve } from "./serve.ts";
 
 // Flags whose value can follow as the next argument, whatever it looks like (others only take a number there).
@@ -82,6 +83,7 @@ const usage = `usage: recipe-saver <command>
                                queue a URL, with your own tags; --auto-tag=false skips Claude's;
                                -m/--message adds your note under the title
   preview <url>                run the pipeline and print the Markdown, saving nothing
+  send-cookies                 (on the Mac) copy Waterfox's Instagram login to the server
   serve [--port N]             the kitchen website, on localhost (default port ${DEFAULT_PORT})
   config                       show settings
   config list                  list the settings you can change
@@ -110,6 +112,7 @@ else if (cmd === "add" && rest.length === 1 && flags.tag !== true && flags.messa
 }
 else if (cmd === "preview" && arg) await preview(arg);
 else if (cmd === "serve" && !rest.length && port) serve(port);
+else if (cmd === "send-cookies" && !rest.length) await sendCookies();
 else if (cmd === "config" && !rest.length) await showConfig();
 else if (cmd === "config" && rest[0] === "list" && rest.length === 1) listConfig();
 else if (cmd === "config" && rest[0] === "get" && rest.length === 2) await getConfig(rest[1], flags.reveal === true);

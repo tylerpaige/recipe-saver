@@ -1,5 +1,5 @@
 import { join } from "@std/path";
-import { bin, paths } from "./config.ts";
+import { bin, LINUX, paths } from "./config.ts";
 import { SystemicError } from "./errors.ts";
 
 async function findProfile(): Promise<string> {
@@ -63,11 +63,34 @@ export async function exportInstagramCookies(): Promise<{ file: string; dir: str
   return { file, dir };
 }
 
-/** Exports cookies on first use (only Instagram items need them) and cleans up after. */
+/**
+ * `recipe-saver send-cookies`, on the Mac: copies Waterfox's Instagram login to the server, for when Instagram stops
+ * answering it logged out. The file goes straight there over Tailscale SSH and is deleted here; it's never printed.
+ */
+export async function sendCookies(host = Deno.env.get("DEPLOY_HOST") ?? "typo-apps") {
+  if (LINUX) throw new Error("Run send-cookies on the Mac, where Waterfox is.");
+  const { file, dir } = await exportInstagramCookies();
+  const remote = "/home/recipe/recipe-saver/state/cookies.txt";
+  try {
+    const sh = (cmd: string, args: string[]) => new Deno.Command(cmd, { args, stdout: "null" }).output();
+    if (!(await sh("scp", ["-q", file, `root@${host}:${remote}`])).success) throw new Error(`Couldn't copy to ${host}.`);
+    await sh("ssh", [`root@${host}`, `chown recipe:recipe ${remote} && chmod 600 ${remote}`]);
+    console.log(`Sent your Instagram cookies to ${host}. The next run uses them.`);
+  } finally {
+    await Deno.remove(dir, { recursive: true }).catch(() => {});
+  }
+}
+
+/**
+ * Exports cookies on first use (only Instagram items need them) and cleans up after.
+ * On the server there's no Waterfox: an exported cookies.txt if there is one (kept, never deleted), else null, which
+ * fetches logged out.
+ */
 export class CookieJar {
   #exported: { file: string; dir: string } | null = null;
 
-  async file(): Promise<string> {
+  async file(): Promise<string | null> {
+    if (LINUX) return await Deno.stat(paths.cookiesFile).then(() => paths.cookiesFile, () => null);
     this.#exported ??= await exportInstagramCookies();
     return this.#exported.file;
   }

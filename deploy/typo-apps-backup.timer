@@ -1,0 +1,10 @@
+[Unit]
+Description=Copy app backups to R2 hourly
+
+[Timer]
+OnCalendar=*-*-* *:30:00
+RandomizedDelaySec=5m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

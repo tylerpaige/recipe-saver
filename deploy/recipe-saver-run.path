@@ -1,0 +1,9 @@
+[Unit]
+Description=Recipe Saver: run when something lands in the inbox (the website's /api/add, or recipe-saver add)
+
+[Path]
+PathChanged=/home/recipe/recipe-saver/inbox
+Unit=recipe-saver-run.service
+
+[Install]
+WantedBy=paths.target

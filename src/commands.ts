@@ -1,6 +1,6 @@
 // The CLI commands other than `run` and `preview`. All read-only except `add`, `clean`, `config set` and `config unset`.
 import { join } from "@std/path";
-import { bin, EDITOR_APP, limits, paths } from "./config.ts";
+import { bin, EDITOR_APP, limits, LINUX, paths } from "./config.ts";
 import { SystemicError, TransientError } from "./errors.ts";
 import { itemId } from "./ids.ts";
 import { type AddOptions, enqueue, inboxItems, pendingDownloads, URL_RE } from "./inbox.ts";
@@ -12,7 +12,7 @@ import { findRecipe, readRecipes, type SavedRecipe } from "./library.ts";
 import { RuleError } from "./rulebook.ts";
 import { hashtag } from "./render.ts";
 import { mask, pantry, savePantry, settings } from "./settings.ts";
-import { loadState, logFile, runInProgress } from "./state.ts";
+import { loadState, logFile, runInProgress, type State } from "./state.ts";
 
 export async function add(url: string, opts: AddOptions) {
   const id = await itemId(url);
@@ -391,11 +391,38 @@ export async function pantryCommand(args: string[]) {
 }
 
 async function agentLoaded(): Promise<boolean> {
+  if (LINUX) {
+    const { success } = await new Deno.Command(bin.systemctl, {
+      args: ["is-active", "--quiet", "recipe-saver-run.timer"], stdout: "null", stderr: "null",
+    }).output();
+    return success;
+  }
   const uid = Deno.uid();
   const { success } = await new Deno.Command(bin.launchctl, {
     args: ["print", `gui/${uid}/local.recipe-saver`], stdout: "null", stderr: "null",
   }).output();
   return success;
+}
+
+/**
+ * What `status` reports as errors: the last failure, items that keep failing, nothing set to process the queue.
+ * The website shows the same lines as a banner.
+ */
+export async function problems(state?: State, stuck?: string[]): Promise<string[]> {
+  state ??= await loadState();
+  if (!stuck) {
+    const ids = await Promise.all((await inboxItems({ prune: false })).map((q) => itemId(q.url)));
+    stuck = ids.filter((id) => (state!.attempts[id] ?? 0) >= limits.maxTransientAttempts);
+  }
+  const errors: string[] = [];
+  if (state.lastError) errors.push(`${state.lastError.id}: ${state.lastError.kind}: ${state.lastError.message} (${ago(Date.parse(state.lastError.at))})`);
+  for (const id of stuck) if (state.lastError?.id !== id) errors.push(`${id} failed ${state.attempts[id]} times`);
+  if (!(await agentLoaded())) {
+    errors.push(LINUX
+      ? "recipe-saver-run.timer isn't active, so nothing will process the queue (see README: The server)"
+      : "launchd agent isn't loaded, so nothing will process the queue (see README: Mac setup)");
+  }
+  return errors;
 }
 
 /** App status (no argument) or one recipe's status. First line is the status word; details follow. */
@@ -425,10 +452,7 @@ export async function status(target?: string) {
     return say("not_found", `No queued or saved recipe with id ${id}`);
   }
 
-  const errors: string[] = [];
-  if (state.lastError) errors.push(`${state.lastError.id}: ${state.lastError.kind}: ${state.lastError.message} (${ago(Date.parse(state.lastError.at))})`);
-  for (const id of stuck) if (state.lastError?.id !== id) errors.push(`${id} failed ${state.attempts[id]} times`);
-  if (!(await agentLoaded())) errors.push("launchd agent isn't loaded, so nothing will process the queue (see README: Mac setup)");
+  const errors = await problems(state, stuck);
   const waiting = `${queued.length} queued`;
   if (running) {
     const now = state.current ? `${state.current.id}, started ${ago(Date.parse(state.current.since))}` : "starting";

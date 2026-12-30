@@ -10,6 +10,9 @@ import { SystemicError, TransientError } from "./errors.ts";
 import { ingredientNames, standIns, whatToCook } from "./ingredients.ts";
 import { readRecipes, type SavedRecipe, splitRecipe, withFavorite, withNote } from "./library.ts";
 import { pantry } from "./settings.ts";
+import { problems } from "./commands.ts";
+import { itemId } from "./ids.ts";
+import { enqueue, URL_RE } from "./inbox.ts";
 // The web app, bundled into the binary like the starter rulebook.
 import INDEX_HTML from "./web/index.html" with { type: "text" };
 import FRAME_HTML from "./web/frame.html" with { type: "text" };
@@ -19,13 +22,12 @@ import APP_CSS from "./web/app.css" with { type: "text" };
 import SW_JS from "./web/sw.js" with { type: "text" };
 import MANIFEST from "./web/manifest.webmanifest" with { type: "text" };
 import ICON_PNG_B64 from "./web/icon.png.b64" with { type: "text" };
-import ICON_LIGHT_PNG_B64 from "./web/icon-light.png.b64" with { type: "text" };
 
 export const DEFAULT_PORT = 8787;
 
 // Changes whenever the app does, so phones drop their cached copy of the old one.
 const VERSION = encodeBase64(
-  await crypto.subtle.digest("SHA-1", new TextEncoder().encode(INDEX_HTML + FRAME_HTML + SHELL_JS + APP_JS + APP_CSS + SW_JS + MANIFEST + ICON_PNG_B64 + ICON_LIGHT_PNG_B64)),
+  await crypto.subtle.digest("SHA-1", new TextEncoder().encode(INDEX_HTML + FRAME_HTML + SHELL_JS + APP_JS + APP_CSS + SW_JS + MANIFEST + ICON_PNG_B64)),
 ).replace(/[^a-z0-9]/gi, "").slice(0, 10);
 
 const STATIC: Record<string, [string, BodyInit]> = {
@@ -37,7 +39,6 @@ const STATIC: Record<string, [string, BodyInit]> = {
   "/sw.js": ["text/javascript; charset=utf-8", SW_JS.replace("__VERSION__", VERSION)],
   "/manifest.webmanifest": ["application/manifest+json", MANIFEST],
   "/icon.png": ["image/png", decodeBase64(ICON_PNG_B64.trim())],
-  "/icon-light.png": ["image/png", decodeBase64(ICON_LIGHT_PNG_B64.trim())],
 };
 
 /** A recipe as the website shows it: the front-matter fields worth reading, and the body as HTML. */
@@ -105,7 +106,8 @@ async function api(req: Request, url: URL): Promise<Response> {
   switch (url.pathname) {
     case "/api/library": {
       const recipes = await Promise.all((await readRecipes()).map(webRecipe));
-      return json({ recipes, at: new Date().toISOString() });
+      // The same errors `recipe-saver status` reports; the page shows them as a banner (the server can't notify you).
+      return json({ recipes, problems: await problems(), at: new Date().toISOString() });
     }
     case "/api/ingredients":
       return json(await oneAtATime(async () => ({ names: await ingredientNames(say), pantry: await pantry(), notes })));
@@ -128,6 +130,24 @@ async function api(req: Request, url: URL): Promise<Response> {
         notes,
         info: { ...info, recipes: info.recipes.map(recipeRef), swapRecipes: info.swapRecipes.map(recipeRef) },
       });
+    }
+    case "/api/add": {
+      // What the Share Sheet Shortcut sends: { url, tags?: "a, b", note?, autoTag?: false }, or just text with the URL in
+      // it. Queued exactly as `recipe-saver add` queues it; the run service picks it up.
+      const text = await req.text();
+      // deno-lint-ignore no-explicit-any
+      let body: any = {};
+      try {
+        body = JSON.parse(text);
+      } catch { /* plain text */ }
+      const url = (typeof body?.url === "string" ? body.url : text).match(URL_RE)?.[0];
+      if (!url) return json({ error: "No link in that." }, 400);
+      const tags = typeof body.tags === "string" ? body.tags.split(",").map((t: string) => t.trim()).filter(Boolean) : [];
+      const note = typeof body.note === "string" && body.note.trim() ? body.note.trim() : undefined;
+      const id = await itemId(url);
+      await enqueue(url, id, { tags, autoTag: body.autoTag !== false && body.autoTag !== "false", message: note });
+      const saved = (await readRecipes()).find((r) => r.id === id);
+      return json({ ok: true, id, message: saved ? `Already saved: ${saved.title}` : "Saved ✓" });
     }
     case "/api/edit": {
       // Either or both: { key, favorite: true/false, note: "text" }. Setting, not toggling, so a resend is harmless.
@@ -152,7 +172,7 @@ class Gone extends Error {}
 
 async function handle(req: Request): Promise<Response> {
   const url = new URL(req.url);
-  if (req.method !== (url.pathname === "/api/edit" ? "POST" : "GET")) return new Response("Wrong method", { status: 405 });
+  if (req.method !== (url.pathname === "/api/edit" || url.pathname === "/api/add" ? "POST" : "GET")) return new Response("Wrong method", { status: 405 });
   if (url.pathname.startsWith("/api/")) {
     try {
       return await api(req, url);
@@ -161,7 +181,7 @@ async function handle(req: Request): Promise<Response> {
       // No API key, Claude unreachable: say so on the page, as the CLI would in the terminal.
       if (e instanceof SystemicError || e instanceof TransientError) return json({ error: e.message }, 503);
       console.error(e);
-      return json({ error: "Something went wrong on the Mac. See: recipe-saver log --tail" }, 500);
+      return json({ error: "Something went wrong on the server. See: recipe-saver log --tail" }, 500);
     }
   }
   const file = STATIC[url.pathname];

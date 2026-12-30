@@ -1,0 +1,10 @@
+[Unit]
+Description=Recipe Saver: drain the inbox every 15 minutes (safety net; an empty inbox exits at once)
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=15min
+Unit=recipe-saver-run.service
+
+[Install]
+WantedBy=timers.target

@@ -1,4 +1,4 @@
-import { bin } from "./config.ts";
+import { bin, LINUX } from "./config.ts";
 import { ItemError, SystemicError, TransientError } from "./errors.ts";
 
 export interface PostInfo {
@@ -19,7 +19,9 @@ function classify(stderr: string): Error {
   if (/login required|log in|rate-limit|rate limit|checkpoint|cookies/.test(s)) {
     return new SystemicError(
       "instagram-login",
-      "Instagram refused the request. Open Waterfox and check you're still logged in.",
+      LINUX
+        ? `Instagram refused the server's request. Export your Waterfox cookies to it (README → Instagram cookies).`
+        : "Instagram refused the request. Open Waterfox and check you're still logged in.",
     );
   }
   if (/not available|does not exist|404|private|unsupported url|no video/.test(s)) {
@@ -32,17 +34,17 @@ function classify(stderr: string): Error {
   // yt-dlp needs `brew upgrade yt-dlp`.
   return new SystemicError(
     "yt-dlp",
-    "yt-dlp failed in an unexpected way. Try `brew upgrade yt-dlp`.",
+    `yt-dlp failed in an unexpected way. ${LINUX ? "Update it on the server: yt-dlp -U" : "Try `brew upgrade yt-dlp`"}.`,
   );
 }
 
 /** Tier 1: metadata only (caption, uploader). No media download. */
-export async function fetchInfo(url: string, cookiesFile: string): Promise<PostInfo> {
+export async function fetchInfo(url: string, cookiesFile: string | null): Promise<PostInfo> {
   let out: Deno.CommandOutput;
   try {
     out = await new Deno.Command(bin.ytDlp, {
       args: [
-        "--cookies", cookiesFile,
+        ...(cookiesFile ? ["--cookies", cookiesFile] : []), // null on the server: logged out
         "--skip-download",
         "--ignore-no-formats-error", // photo/carousel posts still return metadata
         "--dump-single-json",
@@ -54,7 +56,7 @@ export async function fetchInfo(url: string, cookiesFile: string): Promise<PostI
       stderr: "piped",
     }).output();
   } catch {
-    throw new SystemicError("yt-dlp", `yt-dlp not found at ${bin.ytDlp}. Run \`brew install yt-dlp\`.`);
+    throw new SystemicError("yt-dlp", `yt-dlp not found at ${bin.ytDlp}. ${LINUX ? "Reinstall it (README → The server)" : "Run `brew install yt-dlp`"}.`);
   }
   if (!out.success) throw classify(new TextDecoder().decode(out.stderr));
 

@@ -1,0 +1,20 @@
+[Unit]
+Description=Syncthing for Recipe Saver: keeps ~/recipe-saver/recipes in step with the Mac's iCloud Drive › iA Writer › Recipes, over Tailscale only
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+User=recipe
+Group=recipe
+Environment=HOME=/home/recipe
+# GUI and API on localhost; listens on the tailnet address only (README → The server → Syncthing).
+ExecStart=/usr/local/bin/syncthing serve --no-browser --no-restart --home=/home/recipe/.config/syncthing --gui-address=127.0.0.1:8384
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/home/recipe
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

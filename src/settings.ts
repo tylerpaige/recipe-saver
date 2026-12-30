@@ -1,7 +1,7 @@
 // Settings changed with `recipe-saver config`. Secrets live in Keychain, never in a file; the rest in settings.json.
 import Anthropic from "@anthropic-ai/sdk";
 import { join } from "@std/path";
-import { bin, KEYCHAIN_SERVICE, paths } from "./config.ts";
+import { bin, KEYCHAIN_SERVICE, LINUX, paths } from "./config.ts";
 import { loadState, saveState } from "./state.ts";
 
 // Ingredients `cook` assumes you always have, on top of salt, oil, dried spices and the like.
@@ -46,7 +46,12 @@ interface Setting {
   secret: boolean;
 }
 
+// The server has no Keychain: the key is the ANTHROPIC_API_KEY line of ~/recipe-saver/.env, which systemd loads.
+const ENV_LINE = /^ANTHROPIC_API_KEY=(.*)$/m;
+const readEnvFile = () => Deno.readTextFile(paths.envFile).catch(() => "");
+
 async function keychainRead(): Promise<string | null> {
+  if (LINUX) return (await readEnvFile()).match(ENV_LINE)?.[1].trim() || null;
   const out = await new Deno.Command(bin.security, {
     args: ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-w"],
     stdout: "piped",
@@ -58,6 +63,11 @@ async function keychainRead(): Promise<string | null> {
 
 /** Writes via `security -i` on stdin, so the value never shows up in the process list. Caller must validate it: no quotes or spaces. */
 async function keychainWrite(account: string, value: string): Promise<void> {
+  if (LINUX) {
+    const rest = (await readEnvFile()).replace(ENV_LINE, "").trim();
+    await Deno.writeTextFile(paths.envFile, [rest, `ANTHROPIC_API_KEY=${value}`].filter(Boolean).join("\n") + "\n", { mode: 0o600 });
+    return;
+  }
   const child = new Deno.Command(bin.security, { args: ["-i"], stdin: "piped", stdout: "null", stderr: "piped" }).spawn();
   const writer = child.stdin.getWriter();
   await writer.write(new TextEncoder().encode(`add-generic-password -U -s ${KEYCHAIN_SERVICE} -a ${account} -w "${value}"\n`));
@@ -68,6 +78,12 @@ async function keychainWrite(account: string, value: string): Promise<void> {
 }
 
 async function keychainDelete(): Promise<boolean> {
+  if (LINUX) {
+    const text = await readEnvFile();
+    if (!ENV_LINE.test(text)) return false;
+    await Deno.writeTextFile(paths.envFile, text.replace(ENV_LINE, "").trim() + "\n", { mode: 0o600 });
+    return true;
+  }
   const out = await new Deno.Command(bin.security, {
     args: ["delete-generic-password", "-s", KEYCHAIN_SERVICE],
     stdout: "null",
@@ -89,7 +105,7 @@ export const settings: Record<string, Setting> = {
       const env = Deno.env.get("ANTHROPIC_API_KEY");
       if (env) return { value: env, source: "ANTHROPIC_API_KEY, which overrides Keychain" };
       const value = await keychainRead();
-      return value ? { value, source: `Keychain, service "${KEYCHAIN_SERVICE}"` } : null;
+      return value ? { value, source: LINUX ? paths.envFile : `Keychain, service "${KEYCHAIN_SERVICE}"` } : null;
     },
     async set(value) {
       if (!/^sk-ant-[\w-]+$/.test(value)) throw new Error("That doesn't look like an Anthropic API key (sk-ant-…).");

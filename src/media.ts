@@ -2,16 +2,16 @@
 // Claude to read on-screen text from. Everything lives in a temp dir that the
 // caller deletes.
 import { join } from "@std/path";
-import { bin, paths } from "./config.ts";
+import { bin, paths, WHISPER_MODEL } from "./config.ts";
 
 const run = async (cmd: string, args: string[]) => {
   const out = await new Deno.Command(cmd, { args, stdout: "piped", stderr: "piped" }).output();
   return { ok: out.success, stdout: new TextDecoder().decode(out.stdout), stderr: new TextDecoder().decode(out.stderr) };
 };
 
-export async function downloadVideo(url: string, cookiesFile: string, dir: string): Promise<string | null> {
+export async function downloadVideo(url: string, cookiesFile: string | null, dir: string): Promise<string | null> {
   const r = await run(bin.ytDlp, [
-    "--cookies", cookiesFile, "--no-warnings", "--no-playlist",
+    ...(cookiesFile ? ["--cookies", cookiesFile] : []), "--no-warnings", "--no-playlist",
     "-S", "res:720", "--merge-output-format", "mp4",
     "-o", join(dir, "video.%(ext)s"), url,
   ]);
@@ -24,7 +24,7 @@ export async function transcribe(video: string, dir: string): Promise<string | n
   const wav = join(dir, "audio.wav");
   const a = await run(bin.ffmpeg, ["-y", "-v", "error", "-i", video, "-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav]);
   if (!a.ok) return null; // no audio track
-  const model = join(paths.state, "models", "ggml-small.en.bin");
+  const model = join(paths.state, "models", WHISPER_MODEL);
   const w = await run(bin.whisper, ["-m", model, "-f", wav, "-nt", "-np", "-t", "4"]);
   const text = w.stdout.replace(/\s+/g, " ").trim();
   // Music-only reels transcribe as "[Music]" and the like.

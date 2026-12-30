@@ -1,5 +1,5 @@
 import { join } from "@std/path";
-import { bin, limits, paths } from "./config.ts";
+import { bin, limits, LINUX, paths } from "./config.ts";
 
 // Only what the recipe files can't tell us. Whether a recipe is saved is answered by the Recipes folder
 // (each file's `id`), so deleting a file is all it takes to have a re-shared post processed again.
@@ -60,11 +60,12 @@ export async function pruneDebug(): Promise<void> {
   } catch { /* nothing to prune */ }
 }
 
-/** macOS notification, at most once per failure kind per day. */
+/** macOS notification, at most once per failure kind per day. The server has none: the website shows a banner instead. */
 export async function notifyOnce(state: State, kind: string, message: string): Promise<void> {
   const last = state.lastNotified[kind];
   if (last && Date.now() - Date.parse(last) < 86_400_000) return;
   state.lastNotified[kind] = new Date().toISOString();
+  if (LINUX) return;
   const esc = (s: string) => s.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
   await new Deno.Command(bin.osascript, {
     args: ["-e", `display notification "${esc(message)}" with title "Recipe Saver"`],

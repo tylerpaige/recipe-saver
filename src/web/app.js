@@ -1,11 +1,12 @@
-// The kitchen website: your recipes (kept on the phone for offline use), cook and swap lookups (asked of the Mac).
-// Your note and favorite are saved on the phone first and sent to the Mac when it answers.
+// The kitchen website: your recipes (kept on the phone for offline use), cook and swap lookups (asked of the server).
+// Your note and favorite are saved on the phone first and sent to the server when it answers.
 // Routes live in the URL hash: #/?q=<search>, #/r/<key>, #/cook?have=a&have=b, #/swap/<name>.
 // It runs in a frame of the outer page (shell.js), which holds the nav bar; up to two frames run side by side.
 "use strict";
 
 const view = document.getElementById("view");
 const offline = document.getElementById("offline");
+const problemsBanner = document.getElementById("problems");
 const framed = parent !== window;
 history.scrollRestoration = "manual";
 
@@ -40,22 +41,31 @@ function shortDate(saved) {
 const badge = (status) =>
   status && status !== "complete" ? `<span class="badge ${esc(status)}">${esc(status.replace("-", " "))}</span>` : "";
 
-// ---- The library: fetched once per visit, from the Mac or (via the service worker) the copy on the phone ----
+// ---- The library: fetched once per visit, from the server or (via the service worker) the copy on the phone ----
 
 let library = null; // { recipes, at }
 let loading = null;
 
 function loadLibrary() {
   loading ??= fetch("/api/library").then(async (res) => {
-    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `The Mac answered ${res.status}`);
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `The server answered ${res.status}`);
     library = await res.json();
     applyEdits();
     const saved = res.headers.get("x-saved-copy");
-    showOffline(saved ? `Can't reach your Mac. Showing recipes as of ${new Date(library.at).toLocaleString()}.` : "");
+    showOffline(saved ? `Can't reach the server. Showing recipes as of ${new Date(library.at).toLocaleString()}.` : "");
+    // What `recipe-saver status` calls errors; a saved copy's are out of date, so only the server's own answer shows them.
+    showProblems(saved ? [] : library.problems ?? []);
     if (!saved) sync();
     return library;
   }).finally(() => { loading = null; });
   return loading;
+}
+
+function showProblems(lines) {
+  problemsBanner.hidden = !lines.length;
+  problemsBanner.innerHTML = lines.length
+    ? `<strong>Recipe Saver needs a look.</strong> ${lines.map(esc).join("<br>")}`
+    : "";
 }
 
 function showOffline(msg) {
@@ -63,11 +73,11 @@ function showOffline(msg) {
   offline.textContent = msg;
 }
 
-// ---- Your edits (note, favorite): kept on the phone as { key: { note?, favorite? } } until the Mac has them ----
+// ---- Your edits (note, favorite): kept on the phone as { key: { note?, favorite? } } until the server has them ----
 
 const pendingEdits = () => store.get("pending", {});
 
-/** Saves an edit on the phone, shows it, and sends it when the Mac can be reached. */
+/** Saves an edit on the phone, shows it, and sends it when the server can be reached. */
 function edit(key, change) {
   const all = pendingEdits();
   all[key] = { ...all[key], ...change };
@@ -76,7 +86,7 @@ function edit(key, change) {
   sync();
 }
 
-/** Puts edits the Mac doesn't have yet on top of the library, which may be the Mac's or the saved copy. */
+/** Puts edits the server doesn't have yet on top of the library, which may be the server's or the saved copy. */
 function applyEdits() {
   if (!library) return;
   for (const [key, p] of Object.entries(pendingEdits())) {
@@ -89,9 +99,9 @@ function applyEdits() {
 
 let syncing = false;
 let syncAgain = false;
-let redraw = null; // the open recipe's, to update "waiting for your Mac"
+let redraw = null; // the open recipe's, to update "waiting for the server"
 
-/** Sends queued edits. Stops at the first the Mac doesn't answer; the rest wait for the next try. */
+/** Sends queued edits. Stops at the first the server doesn't answer; the rest wait for the next try. */
 async function sync() {
   if (syncing) return void (syncAgain = true);
   syncing = true;
@@ -104,7 +114,7 @@ async function sync() {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ key, ...change }),
-          signal: AbortSignal.timeout(10000), // a sleeping Mac can leave it hanging
+          signal: AbortSignal.timeout(10000), // an unreachable server can leave it hanging
         });
       } catch {
         break;
@@ -135,16 +145,16 @@ async function sync() {
 addEventListener("online", sync);
 document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && sync());
 
-/** Asks the Mac a live question (cook, swap). Throws a readable message when it can't. */
+/** Asks the server a live question (cook, swap). Throws a readable message when it can't. */
 async function ask(path) {
   let res;
   try {
     res = await fetch(path);
   } catch {
-    throw new Error("Can't reach your Mac. Cook and swap lookups need it awake; your recipes still open.");
+    throw new Error("Can't reach the server. Cook and swap lookups need it (is Tailscale on?); your recipes still open.");
   }
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error ?? `The Mac answered ${res.status}`);
+  if (!res.ok) throw new Error(body.error ?? `The server answered ${res.status}`);
   return body;
 }
 
@@ -346,7 +356,7 @@ async function recipeView(key) {
           <button class="btn quiet" type="button" id="note-cancel">Cancel</button>
         </div>
       </form>
-      <p class="muted small" id="waiting" hidden>Saved on this phone. It goes to your Mac when it's reachable.</p>
+      <p class="muted small" id="waiting" hidden>Saved on this phone. It goes to the server when it's reachable.</p>
       <div class="body"><blockquote class="note" hidden></blockquote>${r.html}</div>
       <nav class="jump">
         <button data-jump="ingredients">Ingredients</button>
@@ -409,7 +419,7 @@ async function recipeView(key) {
 
 // ---- What can I cook? ----
 
-let ingredientList = null; // names for autocomplete, from the Mac
+let ingredientList = null; // names for autocomplete, from the server
 
 async function names() {
   if (!ingredientList) ingredientList = ask("/api/ingredients").catch((e) => { ingredientList = null; throw e; });
@@ -472,7 +482,7 @@ async function cookView(params) {
 async function runCook(have) {
   const out = document.getElementById("results");
   if (!have.length) return void (out.innerHTML = "");
-  out.innerHTML = `<p class="muted">Asking your Mac…</p>`;
+  out.innerHTML = `<p class="muted">Asking the server…</p>`;
   try {
     const res = await ask(`/api/cook?${have.map((h) => `have=${encodeURIComponent(h)}`).join("&")}`);
     if (document.getElementById("results") !== out) return; // you've moved on
@@ -513,7 +523,7 @@ async function swapView(name) {
 
 async function runSwap(name) {
   const out = document.getElementById("swap");
-  out.innerHTML = `<p class="muted">Asking your Mac…</p>`;
+  out.innerHTML = `<p class="muted">Asking the server…</p>`;
   try {
     const { info, notes } = await ask(`/api/swap?name=${encodeURIComponent(name)}`);
     if (document.getElementById("swap") !== out) return;
@@ -531,7 +541,7 @@ async function runSwap(name) {
       ${notes.length ? `<ul class="notes">${notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}
       ${info.typed !== info.name ? `<p class="muted small">${esc(info.typed)} is another name for ${esc(info.name)}.</p>` : ""}
       ${nothing
-        ? `<p>Nothing in the rulebook stands in for ${esc(info.name)}. On the Mac: <code>recipe-saver ingredient swap ${esc(info.name)}, &lt;name&gt;</code></p>`
+        ? `<p>Nothing in the rulebook stands in for ${esc(info.name)}. With the CLI: <code>recipe-saver ingredient swap ${esc(info.name)}, &lt;name&gt;</code></p>`
         : `<p>Instead of <strong>${esc(info.name)}</strong>, you can use:</p>
            <dl class="facts-table">
              ${row("swaps", list(info.swaps))}

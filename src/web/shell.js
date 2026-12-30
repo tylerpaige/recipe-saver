@@ -184,9 +184,9 @@ function splitPane(pane) {
   divider.addEventListener("pointercancel", done);
 }
 
-/** Reloads the app, first fetching a new version from the Mac if there is one, so one pull is enough. */
+/** Reloads the app, first fetching a new version from the server if there is one, so one pull is enough. */
 async function refresh() {
-  const giveUp = new Promise((resolve) => setTimeout(resolve, 3000)); // the Mac may be asleep
+  const giveUp = new Promise((resolve) => setTimeout(resolve, 3000)); // the server may be unreachable
   try {
     const reg = await navigator.serviceWorker?.getRegistration();
     if (reg) {

@@ -1,10 +1,10 @@
-// Keeps the app and your recipes on the phone, so they open when the Mac is asleep or the Wi-Fi is bad.
-// Cook and swap lookups need the Mac, so they're never cached.
+// Keeps the app and your recipes on the phone, so they open when the server can't be reached or the Wi-Fi is bad.
+// Cook and swap lookups need the server, so they're never cached.
 const VERSION = "__VERSION__";
-const SHELL = ["/", "/frame", "/shell.js", "/app.js", "/app.css", "/manifest.webmanifest", "/icon.png", "/icon-light.png"];
+const SHELL = ["/", "/frame", "/shell.js", "/app.js", "/app.css", "/manifest.webmanifest", "/icon.png"];
 const SHELL_CACHE = `shell-${VERSION}`;
 const DATA_CACHE = "data";
-// How long to wait for the Mac before showing the saved copy. Tailscale to a sleeping Mac can hang for a while.
+// How long to wait for the server before showing the saved copy. Tailscale to an unreachable machine can hang for a while.
 const NETWORK_WAIT_MS = 4000;
 
 self.addEventListener("install", (e) => {
@@ -18,7 +18,7 @@ self.addEventListener("activate", (e) => {
   })());
 });
 
-/** The Mac's answer if it comes in time (saving a copy), else the saved copy marked as such. */
+/** The server's answer if it comes in time (saving a copy), else the saved copy marked as such. */
 async function library(req) {
   const cache = await caches.open(DATA_CACHE);
   const fresh = fetch(req).then(async (res) => {
@@ -29,7 +29,7 @@ async function library(req) {
   const res = await Promise.race([fresh.catch(() => undefined), timeout]);
   if (res) return res;
   const saved = await cache.match(req);
-  if (!saved) return fresh; // nothing saved yet: keep waiting for the Mac
+  if (!saved) return fresh; // nothing saved yet: keep waiting for the server
   const headers = new Headers(saved.headers);
   headers.set("x-saved-copy", "1");
   return new Response(saved.body, { status: saved.status, headers });

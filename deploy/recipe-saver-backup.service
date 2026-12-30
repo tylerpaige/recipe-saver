@@ -1,0 +1,17 @@
+[Unit]
+Description=Recipe Saver: today's tarball of recipes, inbox and state in ~/recipe-saver/backups (typo-apps-backup copies it to R2)
+
+[Service]
+Type=oneshot
+User=recipe
+Group=recipe
+WorkingDirectory=/home/recipe/recipe-saver
+# One file a day, rewritten each hour so it's current; 30 days kept here, every day kept in R2.
+# Leaves out the whisper model (re-downloadable), debug data, cookies and .env. tar exits 1 when a file changed while
+# being read (Syncthing, a save): the tarball is still good.
+ExecStart=/bin/sh -c 'tar czf backups/.partial.tar.gz --warning=no-file-changed --exclude=state/models --exclude=state/debug --exclude=state/cookies.txt recipes inbox state; [ $? -le 1 ] && mv backups/.partial.tar.gz backups/recipe-saver-$(date +%%F).tar.gz'
+ExecStart=/usr/bin/find backups -name recipe-saver-*.tar.gz -mtime +30 -delete
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/home/recipe
+PrivateTmp=true

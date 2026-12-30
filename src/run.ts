@@ -16,7 +16,7 @@ import {
  * Processes and saves one URL, unless it's already saved or known not to be a recipe.
  * Returns whether anything was fetched. Throws on retryable failures.
  */
-async function saveUrl(url: string, opts: AddOptions, cookies: () => Promise<string>, state: State): Promise<boolean> {
+async function saveUrl(url: string, opts: AddOptions, cookies: () => Promise<string | null>, state: State): Promise<boolean> {
   const id = await itemId(url);
   if (state.notRecipes[id]) {
     await log(`${id}: already found not to be a recipe, skipping`);

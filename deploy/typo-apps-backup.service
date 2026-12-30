@@ -1,0 +1,12 @@
+[Unit]
+Description=Copy app backups to R2 (typo-apps-backups); copy only, never deletes there
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/typo-apps/r2.env
+Environment=RCLONE_CONFIG=/dev/null
+# One line per app: its local backup folder -> its own prefix in the bucket
+ExecStart=/usr/bin/rclone copy /home/exercise/backups r2:typo-apps-backups/exercise-writer
+ExecStart=/usr/bin/rclone copy /home/recipe/recipe-saver/backups r2:typo-apps-backups/recipe-saver

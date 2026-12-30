@@ -1,30 +1,30 @@
 # Recipe Saver — Spec
 
-Archive recipes from Instagram Reels (and carousels, and plain recipe URLs) as plain-text Markdown in iCloud Drive, read in iA Writer on iPhone.
+Archive recipes from Instagram Reels (and carousels, and plain recipe URLs) as plain-text Markdown, read in iA Writer (via iCloud Drive) and the kitchen website. Runs on the `typo-apps` droplet, reachable only over Tailscale; the Mac only keeps iCloud in step (Syncthing).
 
 ## Intake
 
-- iPhone Share Sheet Shortcut: silent, one tap, "Saved ✓" notification.
-- Writes one file per item to `iCloud Drive/Shortcuts/recipe-inbox/<timestamp>.txt` containing the shared URL. The filename doesn't matter; double-shares are caught at processing time by ID.
+- iPhone Share Sheet Shortcut: silent, one tap, "Saved ✓" notification (the server's answer).
+- `POST /api/add` on the kitchen website over Tailscale, JSON `{url, tags?, note?, autoTag?}`. The server writes one file per item to its inbox, `<id>.txt`, exactly as `recipe-saver add` does; double-shares are caught at processing time by ID. Unreachable server (phone's Tailscale off) → the Shortcut shows an error and nothing is queued; there's no queue on the phone.
 - Backlog: one-time `import-export` command reads the Instagram data export (saved collections JSON), filters to the recipe collection (~90 items), and writes them into the inbox.
 
 ## Trigger
 
-- launchd agent with `WatchPaths` on the inbox (fast path) + `StartInterval` 900s (safety net for missed/asleep events).
-- `ProcessType=Background`, `LowPriorityIO=true`. No resident process; an empty inbox exits immediately.
+- systemd: `recipe-saver-run.path` (`PathChanged` on the inbox, fast path) + `recipe-saver-run.timer` every 15 min (safety net), both starting the oneshot `recipe-saver-run.service`.
+- `Nice=10`, idle I/O, `MemoryMax=700M`. No resident process; an empty inbox exits immediately.
 - Idempotent: drains the inbox, skips IDs already in the Recipes folder or recorded as not-a-recipe, self-throttles to ≤ ~4 fetches/minute (skips aren't throttled).
-- Ignore iCloud placeholder files (`.icloud`) until downloaded.
+- Ignore iCloud placeholder files (`.icloud`) until downloaded (Mac build only).
 
 ## Pipeline (tiered; stop as soon as the recipe is complete)
 
 1. **Caption** — `yt-dlp --skip-download --dump-json` → caption + uploader. One Claude Haiku 5.5 call with a strict JSON schema. Includes an `is_recipe` check (non-recipes are skipped and logged).
 2. **Recipe page** — URL in the caption (or the shared item itself is a URL) → parse schema.org `Recipe` JSON-LD. If no URL, web-search "creator + dish title". Normalize through the same LLM extraction for formatting/conversions.
-3. **Media** — download video (or carousel images). Audio → whisper.cpp `small.en`. 6–10 frames via ffmpeg scene detection (or carousel slides) sent directly to Claude as images (no OCR). Delete media afterwards.
+3. **Media** — download video (or carousel images). Audio → whisper.cpp `base.en` on the server (~330 MB peak, ~0.75× real time on 1 vCPU; `small.en` needs ~770 MB, too much for 1 GB, for a near-identical transcript), `small.en` on the Mac. 6–10 frames via ffmpeg scene detection (or carousel slides) sent directly to Claude as images (no OCR). Delete media afterwards.
 4. **Give up gracefully** — write the file anyway with `status: needs-source` and a one-line reason.
 
 ## Output
 
-Path: `iCloud Drive/iA Writer/Recipes/<slug>.md`. Plain CommonMark + YAML frontmatter. No images.
+Path: `~/recipe-saver/recipes/<slug>.md` on the server, mirrored to `iCloud Drive/iA Writer/Recipes/` by Syncthing. Plain CommonMark + YAML frontmatter. No images.
 
 ```markdown
 ---
@@ -85,18 +85,20 @@ Rules:
 
 ## Operations
 
-- **Cookies:** Waterfox profile (`~/Library/Application Support/Waterfox/Profiles/*.default-release`). Copy `cookies.sqlite` + `-wal` to a temp dir, export instagram.com cookies only to a temp Netscape `cookies.txt`, pass via `--cookies`, delete after. No Full Disk Access needed.
-- **API key:** macOS Keychain, service `recipe-saver`, read via `security find-generic-password`.
-- **State:** `~/Library/Application Support/recipe-saver/`. `state.json` holds only what the recipe files can't: IDs found not to be recipes, retry counts, the last error, the item in progress. Also debug data (raw info JSON, transcripts, extraction JSON; pruned after 30 days) and the log.
+- **Cookies:** the server fetches Instagram logged out (public posts work from the droplet's IP; a logged-in session from a datacenter risks the account). If `state/cookies.txt` exists it's passed via `--cookies`; `recipe-saver send-cookies` on the Mac makes it from Waterfox. The Mac build reads the Waterfox profile (`~/Library/Application Support/Waterfox/Profiles/*.default-release`): copy `cookies.sqlite` + `-wal` to a temp dir, export instagram.com cookies only to a temp Netscape `cookies.txt`, pass via `--cookies`, delete after.
+- **API key:** `ANTHROPIC_API_KEY` from `~/recipe-saver/.env` (systemd `EnvironmentFile`) on the server; macOS Keychain, service `recipe-saver`, on the Mac.
+- **Recipes sync:** Syncthing, send-receive both ways between the server and the Mac's iCloud folder, Tailscale addresses only (no discovery, relays or NAT). Conflicts keep both files (`.sync-conflict-…`); staggered versioning, kept forever, on both sides. The Mac asleep only delays sync.
+- **Backups:** hourly refresh of a dated daily tarball (recipes with versions, inbox, state; not the model, debug data, cookies or `.env`), 30 kept locally, copied to R2 `typo-apps-backups/recipe-saver/` (copy only).
+- **State:** `~/recipe-saver/state/` on the server, `~/Library/Application Support/recipe-saver/` on the Mac. `state.json` holds only what the recipe files can't: IDs found not to be recipes, retry counts, the last error, the item in progress. Also debug data (raw info JSON, transcripts, extraction JSON; pruned after 30 days) and the log.
 - **Failures:**
   - Per-reel incomplete → `needs-source` file.
   - Transient (network) → silent retry, up to 3 attempts.
-  - Systemic (cookies expired, yt-dlp broken, bad API key) → leave inbox file for retry; macOS notification, max once per failure type per day.
+  - Systemic (Instagram refusing, yt-dlp broken, bad API key) → leave inbox file for retry. On the Mac, a notification, max once per failure type per day; on the server, a banner on the kitchen website listing what `status` reports as errors.
 
 ## Stack
 
-- TypeScript on Deno, `deno compile` to a single binary at a stable path (e.g. `~/bin/recipe-saver`); launchd invokes it directly.
-- Dependencies: Homebrew `yt-dlp`, `ffmpeg`, `whisper-cpp` + `small.en` model.
+- TypeScript on Deno, `deno compile --target x86_64-unknown-linux-gnu` to `/usr/local/bin/recipe-saver` on the droplet (`deno task deploy`); systemd runs it as user `recipe`. The same code builds for the Mac (`deno task compile`); `config.ts` picks paths and binaries by OS.
+- Dependencies on the server: `yt-dlp` (GitHub release), `ffmpeg` (apt), `whisper-cli` (built from whisper.cpp) + `base.en` model, Syncthing (GitHub release, also on the Mac via Homebrew).
 
 ## v1 scope
 

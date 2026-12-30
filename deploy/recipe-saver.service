@@ -1,0 +1,21 @@
+[Unit]
+Description=Recipe Saver kitchen website (localhost:8787; tailscale serve puts it on the tailnet at https://typo-apps.tailce29d7.ts.net)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=recipe
+Group=recipe
+Environment=HOME=/home/recipe
+# ANTHROPIC_API_KEY (cook and swap can ask Claude)
+EnvironmentFile=/home/recipe/recipe-saver/.env
+ExecStart=/usr/local/bin/recipe-saver serve
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/home/recipe
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
