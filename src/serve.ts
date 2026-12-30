@@ -1,6 +1,7 @@
 // `recipe-saver serve`: the kitchen website. Reads the Recipes folder on every request (so iA Writer edits show up at
-// once) and answers `cook` and `ingredient swap` with the same code as the CLI. The only thing it writes to a recipe is
-// your note and #favorite, sent from the recipe page (the phone queues them while the Mac is away).
+// once) and answers `cook` and `ingredient swap` with the same code as the CLI. What it changes in the Recipes folder is
+// your note and #favorite, and deleting a recipe, sent from the recipe page (the phone queues them while the server is
+// away). New links go to the inbox, as the Shortcut's do.
 // Listens on localhost only; `tailscale serve` puts it on HTTPS for your own devices (see README).
 import { basename } from "@std/path";
 import { encodeBase64, decodeBase64 } from "@std/encoding";
@@ -164,15 +165,28 @@ async function api(req: Request, url: URL): Promise<Response> {
       });
       return json({ ok: true });
     }
+    case "/api/delete": {
+      // { key }: removes the recipe's file. Already gone counts as done, so a resend is harmless. Syncthing keeps the
+      // deleted file in recipes/.stversions/, and re-sharing the link saves it again.
+      const { key } = await req.json().catch(() => ({}));
+      if (typeof key !== "string") return json({ error: "Say which recipe." }, 400);
+      await oneAtATime(async () => {
+        const r = (await readRecipes()).find((r) => keyOf(r) === key);
+        if (r) await Deno.remove(r.file).catch((e) => { if (!(e instanceof Deno.errors.NotFound)) throw e; });
+      });
+      return json({ ok: true });
+    }
   }
   return json({ error: "Not found" }, 404);
 }
 
 class Gone extends Error {}
 
+const POSTS = new Set(["/api/edit", "/api/add", "/api/delete"]);
+
 async function handle(req: Request): Promise<Response> {
   const url = new URL(req.url);
-  if (req.method !== (url.pathname === "/api/edit" || url.pathname === "/api/add" ? "POST" : "GET")) return new Response("Wrong method", { status: 405 });
+  if (req.method !== (POSTS.has(url.pathname) ? "POST" : "GET")) return new Response("Wrong method", { status: 405 });
   if (url.pathname.startsWith("/api/")) {
     try {
       return await api(req, url);

@@ -1,5 +1,5 @@
 // The kitchen website: your recipes (kept on the phone for offline use), cook and swap lookups (asked of the server).
-// Your note and favorite are saved on the phone first and sent to the server when it answers.
+// Your note and favorite, deletes and links to add are saved on the phone first and sent to the server when it answers.
 // Routes live in the URL hash: #/?q=<search>, #/r/<key>, #/cook?have=a&have=b, #/swap/<name>.
 // It runs in a frame of the outer page (shell.js), which holds the nav bar; up to two frames run side by side.
 "use strict";
@@ -74,8 +74,32 @@ function showOffline(msg) {
 }
 
 // ---- Your edits (note, favorite): kept on the phone as { key: { note?, favorite? } } until the server has them ----
+// Deletes (keys) and links to add (URLs) wait the same way, as lists.
 
 const pendingEdits = () => store.get("pending", {});
+const pendingDeletes = () => store.get("deleting", []);
+const pendingAdds = () => store.get("adding", []);
+
+/** Deletes a recipe: gone from the phone at once, from the server when it answers. */
+function deleteRecipe(key) {
+  const edits = pendingEdits();
+  delete edits[key]; // no point sending a note for a file that's going
+  store.set("pending", edits);
+  store.set("deleting", [...new Set([...pendingDeletes(), key])]);
+  applyEdits();
+  sync();
+}
+
+/** Sends a link to the server's inbox: its answer ({ ok, message }), or null when it waits on the phone instead. */
+async function addRecipe(url) {
+  const res = await post("/api/add", { url });
+  if (!res) {
+    store.set("adding", [...new Set([...pendingAdds(), url])]);
+    return null;
+  }
+  const body = await res.json().catch(() => ({}));
+  return { ok: res.ok, message: body.message ?? body.error ?? "Saved ✓" };
+}
 
 /** Saves an edit on the phone, shows it, and sends it when the server can be reached. */
 function edit(key, change) {
@@ -89,6 +113,8 @@ function edit(key, change) {
 /** Puts edits the server doesn't have yet on top of the library, which may be the server's or the saved copy. */
 function applyEdits() {
   if (!library) return;
+  const deleting = new Set(pendingDeletes());
+  library.recipes = library.recipes.filter((r) => !deleting.has(r.key));
   for (const [key, p] of Object.entries(pendingEdits())) {
     const r = library.recipes.find((x) => x.key === key);
     if (!r) continue;
@@ -101,32 +127,50 @@ let syncing = false;
 let syncAgain = false;
 let redraw = null; // the open recipe's, to update "waiting for the server"
 
-/** Sends queued edits. Stops at the first the server doesn't answer; the rest wait for the next try. */
+/** The server's answer to a queued change, or undefined when it can't be reached or failed (so: try again later). */
+async function post(path, body) {
+  try {
+    const res = await fetch(path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10000), // an unreachable server can leave it hanging
+    });
+    return res.status >= 500 ? undefined : res;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Removes one entry from a queued list once the server has it. */
+const unqueue = (name, value) => store.set(name, store.get(name, []).filter((x) => x !== value));
+
+/** Sends queued changes. Stops at the first the server doesn't answer; the rest wait for the next try. */
 async function sync() {
   if (syncing) return void (syncAgain = true);
   syncing = true;
   let sent = false;
   try {
-    for (const [key, change] of Object.entries(pendingEdits())) {
-      let res;
-      try {
-        res = await fetch("/api/edit", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ key, ...change }),
-          signal: AbortSignal.timeout(10000), // an unreachable server can leave it hanging
-        });
-      } catch {
-        break;
+    send: {
+      for (const [key, change] of Object.entries(pendingEdits())) {
+        if (!(await post("/api/edit", { key, ...change }))) break send;
+        // Saved, or refused for good (the recipe's gone): stop sending it, unless you changed it again meanwhile.
+        const now = pendingEdits();
+        if (JSON.stringify(now[key]) === JSON.stringify(change)) {
+          delete now[key];
+          store.set("pending", now);
+        }
+        sent = true;
       }
-      if (res.status >= 500) break;
-      // Saved, or refused for good (the recipe's gone): stop sending it, unless you changed it again meanwhile.
-      const now = pendingEdits();
-      if (JSON.stringify(now[key]) === JSON.stringify(change)) {
-        delete now[key];
-        store.set("pending", now);
+      for (const key of pendingDeletes()) {
+        if (!(await post("/api/delete", { key }))) break send;
+        unqueue("deleting", key);
+        sent = true;
       }
-      sent = true;
+      for (const url of pendingAdds()) {
+        if (!(await post("/api/add", { url }))) break send;
+        unqueue("adding", url);
+      }
     }
     // Fetch the library again, so the copy kept for offline has the edits too.
     if (sent) {
@@ -206,6 +250,19 @@ async function recipesView(params) {
     renderList();
   };
   view.innerHTML = `
+    <div class="tools" style="margin-top:0">
+      <button id="add-open" class="btn quiet" type="button">Add recipe</button>
+    </div>
+    <form id="add-form" class="note-form" hidden>
+      <div class="search" style="margin-bottom:0">
+        <input id="add-url" class="field" type="url" placeholder="https://…" autocomplete="off" autocapitalize="none" enterkeyhint="go" required>
+      </div>
+      <div class="tools">
+        <button class="btn">Save</button>
+        <button class="btn quiet" type="button" id="add-cancel">Cancel</button>
+      </div>
+    </form>
+    <p id="add-status" class="muted small" hidden></p>
     <div class="search">
       <input id="q" type="search" placeholder="Search titles, #tags, ingredients…" autocomplete="off" autocapitalize="none" value="${esc(query)}">
       <button id="clear" class="btn" type="button">Clear</button>
@@ -217,6 +274,45 @@ async function recipesView(params) {
   const input = document.getElementById("q");
   input.addEventListener("input", () => search(input.value));
   document.getElementById("clear").addEventListener("click", () => { input.value = ""; search(""); });
+  addForm();
+}
+
+/** "Add recipe": a link for the server's inbox, which the run service turns into a recipe a little later. */
+function addForm() {
+  const open = document.getElementById("add-open");
+  const form = document.getElementById("add-form");
+  const field = document.getElementById("add-url");
+  const status = document.getElementById("add-status");
+  const say = (msg, error = false) => {
+    status.hidden = !msg;
+    status.textContent = msg;
+    status.classList.toggle("error", error);
+  };
+  open.addEventListener("click", () => {
+    form.hidden = false;
+    open.hidden = true;
+    say("");
+    field.focus();
+  });
+  const close = () => {
+    form.hidden = true;
+    open.hidden = false;
+    field.value = "";
+  };
+  document.getElementById("add-cancel").addEventListener("click", close);
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const url = field.value.trim();
+    if (!url) return;
+    close();
+    say("Sending…");
+    const res = await addRecipe(url);
+    if (!status.isConnected) return; // you've moved on
+    if (!res) say("Saved on this phone. It goes to the server when it's reachable.");
+    else if (!res.ok) say(res.message, true);
+    else if (res.message.startsWith("Already")) say(res.message);
+    else say(`${res.message} It shows up here once it's been processed.`);
+  });
 }
 
 async function ensureLibrary() {
@@ -348,6 +444,7 @@ async function recipeView(key) {
         <button class="btn quiet" id="note-edit"></button>
         <button class="btn quiet" id="size">${big ? "Smaller text" : "Bigger text"}</button>
         <button class="btn quiet" id="reset">Reset all markings</button>
+        <button class="btn quiet" id="delete">Delete</button>
       </div>
       <form id="note-form" class="note-form" hidden>
         <textarea class="field" rows="4" placeholder="What you changed, what to try next time…"></textarea>
@@ -368,6 +465,25 @@ async function recipeView(key) {
   const reset = checkable(body, key);
   leaveRecipe = jumpBar(body, key);
   document.getElementById("reset").addEventListener("click", reset);
+
+  // Delete: the first press asks, and a second within 3 seconds deletes.
+  const del = document.getElementById("delete");
+  let asking = null;
+  del.addEventListener("click", () => {
+    if (asking) {
+      clearTimeout(asking);
+      deleteRecipe(key);
+      location.hash = "#/";
+      return;
+    }
+    del.classList.add("on");
+    del.textContent = "Are you sure?";
+    asking = setTimeout(() => {
+      asking = null;
+      del.classList.remove("on");
+      del.textContent = "Delete";
+    }, 3000);
+  });
 
   // Favorite and note: drawn from the library, which has your unsent edits on top (applyEdits).
   const favButton = document.getElementById("fav");
