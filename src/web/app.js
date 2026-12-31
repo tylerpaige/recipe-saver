@@ -250,18 +250,16 @@ async function recipesView(params) {
     renderList();
   };
   view.innerHTML = `
-    <div class="tools" style="margin-top:0">
+    <div class="add">
       <button id="add-open" class="btn quiet" type="button">Add recipe</button>
-    </div>
-    <form id="add-form" class="note-form" hidden>
-      <div class="search" style="margin-bottom:0">
+      <form id="add-form" hidden>
         <input id="add-url" class="field" type="url" placeholder="https://…" autocomplete="off" autocapitalize="none" enterkeyhint="go" required>
-      </div>
-      <div class="tools">
-        <button class="btn">Save</button>
-        <button class="btn quiet" type="button" id="add-cancel">Cancel</button>
-      </div>
-    </form>
+        <div class="pair">
+          <button class="btn">Save</button>
+          <button class="btn quiet" type="button" id="add-cancel">Cancel</button>
+        </div>
+      </form>
+    </div>
     <p id="add-status" class="muted small" hidden></p>
     <div class="search">
       <input id="q" type="search" placeholder="Search titles, #tags, ingredients…" autocomplete="off" autocapitalize="none" value="${esc(query)}">

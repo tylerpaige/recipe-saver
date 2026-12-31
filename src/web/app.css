@@ -391,6 +391,18 @@ body:not(.inactive):has(.jump) .foot {
   gap: 8px;
   margin-bottom: 12px;
 }
+/* Every input and button in a search row or the add form is one height, set by --control. */
+:root {
+  --control: 48px;
+}
+.search input,
+.search .btn,
+.add .field,
+.add .btn {
+  height: var(--control);
+  padding-top: 0;
+  padding-bottom: 0;
+}
 .search input,
 .field {
   flex: 1;
@@ -632,6 +644,29 @@ h2.section {
 }
 
 /* Your note: the form on the recipe page, and the note itself at the top of the body. */
+/* Add recipe, above the search: one full-width button, which opens a link field with Save and Cancel side by side. */
+.add {
+  margin-bottom: 12px;
+}
+.add .btn,
+.add .field {
+  display: block;
+  width: 100%;
+}
+.add form[hidden],
+.add .btn[hidden] {
+  display: none;
+}
+.add .pair {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.add .pair .btn {
+  flex: 1;
+  width: auto;
+}
+
 .note-form textarea {
   display: block;
   width: 100%;
